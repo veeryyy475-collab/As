@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Авто спинер</string>
+    <string name="service_desc">Показывает круглую кнопку поверх игры и крутит палец по кругу на джойстике. Ничего не читает и не собирает.</string>
+</resources>
