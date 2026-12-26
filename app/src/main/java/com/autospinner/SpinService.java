@@ -112,6 +112,12 @@ public class SpinService extends AccessibilityService {
         b.setPadding(dp(8), dp(6), dp(8), dp(6));
     }
 
+    private String resumeName() {
+        return autoResume
+                ? "Продолжать после других касаний: ВКЛ"
+                : "Продолжать после других касаний: ВЫКЛ";
+    }
+
     private String bindName() {
         return bindPkg.isEmpty()
                 ? "Кнопка: показывать везде (нажми: только в этой игре)"
@@ -171,6 +177,7 @@ public class SpinService extends AccessibilityService {
         orient = screenW > screenH ? "L" : "P";
         mode = sp.getInt("mode", 0);
         bindPkg = sp.getString("pkg", "");
+        autoResume = sp.getBoolean("resume", true);
         speed = sp.getInt("speed", 6);
         radiusPx = sp.getInt("radius", dp(40));
         menuPx = sp.getInt("menu", dp(64));
@@ -419,6 +426,18 @@ public class SpinService extends AccessibilityService {
         compact(bindBtn);
         panel.addView(bindBtn);
 
+        final Button resBtn = new Button(this);
+        resBtn.setText(resumeName());
+        resBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                autoResume = !autoResume;
+                sp.edit().putBoolean("resume", autoResume).apply();
+                resBtn.setText(resumeName());
+            }
+        });
+        compact(resBtn);
+        panel.addView(resBtn);
+
         addLogSlider("Скорость (в секунду)", speed, new IntConsumer() {
             @Override public void accept(int v) { speed = v; }
         });
@@ -533,16 +552,44 @@ public class SpinService extends AccessibilityService {
 
     private void startSpin() {
         if (spinning || busy || settingsOpen) return;
+        spinning = true;
+        busy = true;
+        restarts = 0;
+        menu.invalidate();
+        launchSpin();
+    }
 
+    // автовозобновление: Android отменяет наше касание, когда ты трогаешь экран сам
+    private boolean autoResume = true;
+    private int restarts = 0;
+    private final Runnable resumeRun = new Runnable() {
+        @Override public void run() {
+            if (!spinning) {
+                busy = false;
+                if (menu != null) menu.invalidate();
+                return;
+            }
+            launchSpin();
+        }
+    };
+
+    private void scheduleResume() {
+        if (spinning && autoResume && restarts < 300) {
+            restarts++;
+            h.postDelayed(resumeRun, 120);
+        } else {
+            spinning = false;
+            busy = false;
+            if (menu != null) menu.invalidate();
+        }
+    }
+
+    private void launchSpin() {
         gr = radiusPx;
         gx = Math.max(gr + 2, Math.min(screenW - gr - 2, cx));
         gy = Math.max(gr + 2, Math.min(screenH - gr - 2, cy));
         gRevs = Math.max(1, Math.round(speed / 2f));
         gMs = Math.max(50L, Math.round(gRevs * 1000.0 / speed));
-
-        spinning = true;
-        busy = true;
-        menu.invalidate();
 
         // палец касается центра джойстика, уходит на край круга и начинает кружить
         Path p = new Path();
@@ -581,6 +628,7 @@ public class SpinService extends AccessibilityService {
         GestureDescription g = new GestureDescription.Builder().addStroke(s).build();
         boolean ok = dispatchGesture(g, new GestureResultCallback() {
             @Override public void onCompleted(GestureDescription d) {
+                restarts = 0;
                 if (last) {
                     busy = false;
                 } else if (spinning) {
@@ -597,16 +645,18 @@ public class SpinService extends AccessibilityService {
             }
 
             @Override public void onCancelled(GestureDescription d) {
-                spinning = false;
-                busy = false;
-                if (menu != null) menu.invalidate();
+                if (last) {
+                    busy = false;
+                } else {
+                    scheduleResume();
+                }
             }
         }, h);
         if (!ok) {
-            spinning = false;
-            busy = false;
-            if (menu != null) menu.invalidate();
-            Toast.makeText(this, "Не удалось отправить касание", Toast.LENGTH_SHORT).show();
+            if (restarts == 0) {
+                Toast.makeText(this, "Не удалось отправить касание", Toast.LENGTH_SHORT).show();
+            }
+            scheduleResume();
         }
     }
 
