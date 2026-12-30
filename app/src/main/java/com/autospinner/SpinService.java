@@ -178,6 +178,7 @@ public class SpinService extends AccessibilityService {
         mode = sp.getInt("mode", 0);
         bindPkg = sp.getString("pkg", "");
         autoResume = sp.getBoolean("resume", true);
+        resumeDelayMs = sp.getInt("delay", 400);
         speed = sp.getInt("speed", 6);
         radiusPx = sp.getInt("radius", dp(40));
         menuPx = sp.getInt("menu", dp(64));
@@ -298,6 +299,7 @@ public class SpinService extends AccessibilityService {
                 .putInt("speed", speed)
                 .putInt("radius", radiusPx)
                 .putInt("menu", menuPx)
+                .putInt("delay", resumeDelayMs)
                 .apply();
         saveMenuPos();
         try { if (target != null) wm.removeView(target); } catch (Exception ignored) { }
@@ -438,6 +440,9 @@ public class SpinService extends AccessibilityService {
         compact(resBtn);
         panel.addView(resBtn);
 
+        addSlider("Пауза после твоего касания, мс", 100, 1500, resumeDelayMs, new IntConsumer() {
+            @Override public void accept(int v) { resumeDelayMs = v; }
+        });
         addLogSlider("Скорость (в секунду)", speed, new IntConsumer() {
             @Override public void accept(int v) { speed = v; }
         });
@@ -561,9 +566,12 @@ public class SpinService extends AccessibilityService {
 
     // автовозобновление: Android отменяет наше касание, когда ты трогаешь экран сам
     private boolean autoResume = true;
-    private int restarts = 0;
+    private int resumeDelayMs = 400;  // пауза после отмены жеста
+    private boolean waiting = false;  // ждём перед повторным запуском
+    private int restarts = 0;         // неудачные отправки подряд
     private final Runnable resumeRun = new Runnable() {
         @Override public void run() {
+            waiting = false;
             if (!spinning) {
                 busy = false;
                 if (menu != null) menu.invalidate();
@@ -573,10 +581,13 @@ public class SpinService extends AccessibilityService {
         }
     };
 
+    // отмена из-за твоего касания не ограничена по количеству:
+    // в бою экран трогают постоянно, и лимит навсегда останавливал вращение
     private void scheduleResume() {
         if (spinning && autoResume && restarts < 300) {
-            restarts++;
-            h.postDelayed(resumeRun, 120);
+            h.removeCallbacks(resumeRun);
+            waiting = true;
+            h.postDelayed(resumeRun, resumeDelayMs);
         } else {
             spinning = false;
             busy = false;
@@ -602,6 +613,12 @@ public class SpinService extends AccessibilityService {
     private void stopSpin() {
         // сама остановка произойдёт, когда закончится текущий кусок (меньше секунды)
         spinning = false;
+        if (waiting) {
+            // идёт пауза, жеста сейчас нет: освобождаемся сразу
+            h.removeCallbacks(resumeRun);
+            waiting = false;
+            busy = false;
+        }
         if (menu != null) menu.invalidate();
     }
 
@@ -656,6 +673,7 @@ public class SpinService extends AccessibilityService {
             if (restarts == 0) {
                 Toast.makeText(this, "Не удалось отправить касание", Toast.LENGTH_SHORT).show();
             }
+            restarts++;
             scheduleResume();
         }
     }
